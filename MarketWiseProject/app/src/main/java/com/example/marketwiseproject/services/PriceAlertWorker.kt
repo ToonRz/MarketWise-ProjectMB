@@ -25,45 +25,30 @@ class PriceAlertWorker(
     override suspend fun doWork(): Result {
         return try {
             val alerts = database.priceAlertDao().getAllAlerts().first()
-            
-            for (alert in alerts) {
-                if (!alert.isEnabled) continue
 
-                // Check Crypto
-                val cryptos = cryptoRepository.getTopCryptos()
-                val crypto = cryptos.find { it.symbol.equals(alert.symbol, ignoreCase = true) }
-                
-                if (crypto != null) {
-                    checkAndNotify(alert.symbol, crypto.price, alert.targetPrice, alert.isAbove)
-                } else {
-                    // Check Stock
-                    val stockDetails = stockRepository.getStockDetails(alert.symbol)
-                    stockDetails.onSuccess { details ->
-                        checkAndNotify(alert.symbol, details.currentPrice, alert.targetPrice, alert.isAbove)
+            for (alert in alerts) {
+                val price = triggeredPrice(
+                    symbol = alert.symbol,
+                    targetPrice = alert.targetPrice,
+                    isAbove = alert.isAbove,
+                    isEnabled = alert.isEnabled,
+                    cryptoPrice = { symbol ->
+                        cryptoRepository.getTopCryptos()
+                            .find { it.symbol.equals(symbol, ignoreCase = true) }?.price
+                    },
+                    stockPrice = { symbol ->
+                        stockRepository.getStockDetails(symbol).getOrNull()?.currentPrice
                     }
-                }
+                ) ?: continue
+                sendNotification(
+                    "Price Alert: ${alert.symbol}",
+                    "Current price: $$price reached target: $$${alert.targetPrice}"
+                )
             }
 
             Result.success()
         } catch (e: Exception) {
             Result.retry()
-        }
-    }
-
-    private fun checkAndNotify(symbol: String, currentPrice: Double, targetPrice: Double, isAbove: Boolean) {
-        val triggered = if (isAbove) {
-            currentPrice >= targetPrice
-        } else {
-            currentPrice <= targetPrice
-        }
-
-        if (triggered) {
-            sendNotification(
-                "Price Alert: $symbol",
-                "Current price: $$currentPrice reached target: $$targetPrice"
-            )
-            // Optional: disable alert after trigger? 
-            // database.priceAlertDao().toggleAlert(alert.id, false)
         }
     }
 
